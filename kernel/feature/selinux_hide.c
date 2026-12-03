@@ -274,7 +274,6 @@ static bool ksu_selinux_hide_ksu_context(const char *buf, size_t size)
 static struct ksu_selinux_hide_slot status_open_slot = { .name = "status_open" };
 static struct ksu_selinux_hide_slot context_write_slot = { .name = "context_write" };
 static struct ksu_selinux_hide_slot access_write_slot = { .name = "access_write" };
-static struct ksu_selinux_hide_slot setprocattr_slot = { .name = "setprocattr" };
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 #define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
@@ -745,17 +744,6 @@ static int ksu_selinux_hide_tramp_status(struct inode *inode, struct file *filp)
     return ret;
 }
 
-static int __nocfi ksu_selinux_hide_tramp_setprocattr(const char *name, void *value, size_t size)
-{
-    int ret;
-
-    ksu_selinux_hide_task_mark();
-    ret = my_setprocattr(name, value, size);
-    ksu_selinux_hide_task_clear();
-
-    return ret;
-}
-
 static void hook_selinux_status_open();
 static void ksu_selinux_hide_unhook();
 static int ksu_selinux_hide_enable()
@@ -824,22 +812,12 @@ static int ksu_selinux_hide_enable()
 
     /* when the kprobe path is taken the slot stays untouched, so the lsm hook
      * has to be skipped and the real function reached through the probe */
+    /* 不再对 setprocattr 做函数入口 kprobe：该路径会接管 uid>=10000 的
+       /proc/self/attr/current 写入，一旦和 su 的域切换时序冲突就会表现为
+       SU 权限丢失。LSM 槽位注册失败时保持原函数不动即可。 */
     ret = ksu_lsm_hook(&selinux_setprocattr_hook);
     if (ret) {
-        unsigned long target = find_kernel_symbol_exact("selinux_setprocattr");
-
-        pr_err("selinux_hide: init: selinux_setprocattr_hook err: %d, try kprobe\n", ret);
-        if (!target) {
-            pr_err("selinux_hide: selinux_setprocattr not found; kprobe fallback unavailable\n");
-        } else {
-            selinux_setprocattr_hook.original = (void *)target;
-            setprocattr_slot.target = (void *)target;
-            setprocattr_slot.replacement = (void *)ksu_selinux_hide_tramp_setprocattr;
-            if (ksu_selinux_hide_kprobe_arm(&setprocattr_slot)) {
-                selinux_setprocattr_hook.original = NULL;
-                pr_err("selinux_hide: setprocattr slot degraded\n");
-            }
-        }
+        pr_err("selinux_hide: init: selinux_setprocattr_hook err: %d, keep original\n", ret);
     }
 
     ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
@@ -862,11 +840,6 @@ static void ksu_selinux_hide_unhook()
     ksu_selinux_hide_remove_slot(&status_open_slot, (void **)sel_open_handle_status_slot,
                                  orig_sel_open_handle_status);
     orig_sel_open_handle_status = NULL;
-
-    if (setprocattr_slot.armed) {
-        ksu_selinux_hide_remove_slot(&setprocattr_slot, NULL, NULL);
-        selinux_setprocattr_hook.original = NULL;
-    }
 
     ksu_lsm_unhook(&selinux_setprocattr_hook);
 }
