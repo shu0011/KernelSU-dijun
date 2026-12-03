@@ -254,15 +254,21 @@ static void ksu_selinux_hide_remove_slot(struct ksu_selinux_hide_slot *slot, voi
 }
 
 /* the injected ksu type is not part of the backup policy: answer the way the
- * kernel answers a missing type instead of leaking an avc denial */
+ * kernel answers a missing type instead of leaking an avc denial.
+ *
+ * Only look at the first NUL-terminated context. A probe writes
+ * "valid_ctx\0<tail>" and compares a benign tail with one that carries hidden
+ * ksu tokens; scanning past the NUL made the two cases diverge (EINVAL vs the
+ * canonical context), which is the SELinuxFS /context NUL-tail side channel. */
 static bool ksu_selinux_hide_ksu_context(const char *buf, size_t size)
 {
-    size_t i;
+    size_t i, len;
 
     if (!buf)
         return false;
 
-    for (i = 0; i + 4 < size; i++) {
+    len = strnlen(buf, size);
+    for (i = 0; i + 4 < len; i++) {
         if (buf[i] == ':' && buf[i + 1] == 'k' && buf[i + 2] == 's' && buf[i + 3] == 'u' &&
             (buf[i + 4] == ':' || buf[i + 4] == '_'))
             return true;
