@@ -274,6 +274,8 @@ static bool ksu_selinux_hide_ksu_context(const char *buf, size_t size)
 static struct ksu_selinux_hide_slot status_open_slot = { .name = "status_open" };
 static struct ksu_selinux_hide_slot context_write_slot = { .name = "context_write" };
 static struct ksu_selinux_hide_slot access_write_slot = { .name = "access_write" };
+static struct ksu_selinux_hide_slot setprocattr_slot = { .name = "setprocattr" };
+static struct ksu_selinux_hide_slot inode_setxattr_slot = { .name = "inode_setxattr" };
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 #define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
@@ -744,6 +746,38 @@ static int ksu_selinux_hide_tramp_status(struct inode *inode, struct file *filp)
     return ret;
 }
 
+static int __nocfi ksu_selinux_hide_tramp_setprocattr(const char *name, void *value, size_t size)
+{
+    int ret;
+
+    ksu_selinux_hide_task_mark();
+    ret = my_setprocattr(name, value, size);
+    ksu_selinux_hide_task_clear();
+
+    return ret;
+}
+
+static int __nocfi ksu_selinux_hide_tramp_inode_setxattr(
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+    struct mnt_idmap *idmap,
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+    struct user_namespace *idmap,
+#endif
+    struct dentry *dentry, const char *name, const void *value, size_t size, int flags)
+{
+    int ret;
+
+    ksu_selinux_hide_task_mark();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+    ret = my_inode_setxattr(idmap, dentry, name, value, size, flags);
+#else
+    ret = my_inode_setxattr(dentry, name, value, size, flags);
+#endif
+    ksu_selinux_hide_task_clear();
+
+    return ret;
+}
+
 static void hook_selinux_status_open();
 static void ksu_selinux_hide_unhook();
 static int ksu_selinux_hide_enable()
@@ -812,17 +846,41 @@ static int ksu_selinux_hide_enable()
 
     /* when the kprobe path is taken the slot stays untouched, so the lsm hook
      * has to be skipped and the real function reached through the probe */
-    /* 不再对 setprocattr 做函数入口 kprobe：该路径会接管 uid>=10000 的
-       /proc/self/attr/current 写入，一旦和 su 的域切换时序冲突就会表现为
-       SU 权限丢失。LSM 槽位注册失败时保持原函数不动即可。 */
+    /* LSM 槽位在 6.18 GKI 上 patch 失败(-14)，改用函数入口 kprobe 接管，
+       否则 setprocattr 侧信道会原样暴露给检测软件。 */
     ret = ksu_lsm_hook(&selinux_setprocattr_hook);
     if (ret) {
-        pr_err("selinux_hide: init: selinux_setprocattr_hook err: %d, keep original\n", ret);
+        unsigned long target = find_kernel_symbol_exact("selinux_setprocattr");
+
+        pr_err("selinux_hide: init: selinux_setprocattr_hook err: %d, try kprobe\n", ret);
+        if (!target) {
+            pr_err("selinux_hide: selinux_setprocattr not found; kprobe fallback unavailable\n");
+        } else {
+            selinux_setprocattr_hook.original = (void *)target;
+            setprocattr_slot.target = (void *)target;
+            setprocattr_slot.replacement = (void *)ksu_selinux_hide_tramp_setprocattr;
+            if (ksu_selinux_hide_kprobe_arm(&setprocattr_slot)) {
+                selinux_setprocattr_hook.original = NULL;
+                pr_err("selinux_hide: setprocattr slot degraded\n");
+            }
+        }
     }
 
     ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
     if (ret) {
-        pr_err("selinux_hide: init: selinux_inode_setxattr_hook err: %d\n", ret);
+        unsigned long target = (unsigned long)selinux_inode_setxattr_hook.original;
+
+        if (!target)
+            target = find_kernel_symbol_exact("selinux_inode_setxattr");
+        pr_err("selinux_hide: init: selinux_inode_setxattr_hook err: %d, try kprobe\n", ret);
+        if (!target) {
+            pr_err("selinux_hide: selinux_inode_setxattr not found; kprobe fallback unavailable\n");
+        } else {
+            inode_setxattr_slot.target = (void *)target;
+            inode_setxattr_slot.replacement = (void *)ksu_selinux_hide_tramp_inode_setxattr;
+            if (ksu_selinux_hide_kprobe_arm(&inode_setxattr_slot))
+                pr_err("selinux_hide: inode_setxattr slot degraded\n");
+        }
     }
 
     return 0;
@@ -841,7 +899,15 @@ static void ksu_selinux_hide_unhook()
                                  orig_sel_open_handle_status);
     orig_sel_open_handle_status = NULL;
 
+    if (setprocattr_slot.armed) {
+        ksu_selinux_hide_remove_slot(&setprocattr_slot, NULL, NULL);
+        selinux_setprocattr_hook.original = NULL;
+    }
+    if (inode_setxattr_slot.armed)
+        ksu_selinux_hide_remove_slot(&inode_setxattr_slot, NULL, NULL);
+
     ksu_lsm_unhook(&selinux_setprocattr_hook);
+    ksu_lsm_unhook(&selinux_inode_setxattr_hook);
 }
 
 static void ksu_selinux_hide_disable()
