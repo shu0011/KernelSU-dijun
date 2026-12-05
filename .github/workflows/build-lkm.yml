@@ -17,6 +17,11 @@ on:
         required: false
         default: ''
         type: string
+      ksu_version:
+        description: 'kernel SU version override (align with manager versionCode)'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
 jobs:
   build-lkm:
@@ -37,3 +42,4 @@ jobs:
       package_name: ${{ inputs.package_name || '' }}
       expected_size: ${{ inputs.expected_size || '' }}
       expected_hash: ${{ inputs.expected_hash || '' }}
+      ksu_version: ${{ inputs.ksu_version || '' }}
