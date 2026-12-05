@@ -43,10 +43,24 @@ jobs:
     outputs:
       expected_size: ${{ steps.extract.outputs.expected_size }}
       expected_hash: ${{ steps.extract.outputs.expected_hash }}
+      ksu_version: ${{ steps.ver.outputs.ksu_version }}
       keystore: ${{ steps.gen.outputs.keystore }}
       keystore_password: ${{ steps.gen.outputs.keystore_password }}
       key_password: ${{ steps.gen.outputs.key_password }}
     steps:
+      - name: Checkout full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compute KSU_VERSION
+        id: ver
+        run: |
+          COUNT=$(git rev-list --count HEAD)
+          KSU_VER=$((30000 + COUNT))
+          echo "ksu_version=$KSU_VER" >> $GITHUB_OUTPUT
+          echo "KSU_VERSION=$KSU_VER (30000 + $COUNT commits)"
+
       - name: Generate temporary keystore
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/ci'
         id: gen
@@ -99,6 +113,7 @@ jobs:
     with:
       expected_size: ${{ needs.generate-key.outputs.expected_size || '' }}
       expected_hash: ${{ needs.generate-key.outputs.expected_hash || '' }}
+      ksu_version: ${{ needs.generate-key.outputs.ksu_version || '' }}
     secrets: inherit
 
   build-ksuinit:
