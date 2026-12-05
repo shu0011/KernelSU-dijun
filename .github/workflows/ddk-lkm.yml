@@ -68,19 +68,15 @@ jobs:
         if [ -n "$EXPECTED_HASH" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_EXPECTED_HASH=$EXPECTED_HASH"
         fi
-        # Compute KSU_VERSION from the checkout commit count (same as manager getVersionCode)
-        # Kbuild's own git detection fails inside DDK container, so inject explicitly.
+        # CI: force KSU_VERSION by editing Kbuild directly.
+        # Reason: DDK container checkout is depth=1 (git rev-list unreliable) and
+        # make command-line vars are not forwarded to the sub-make -C.
+        # INPUT_KSU_VERSION is computed on the host with full git history.
         if [ -n "$INPUT_KSU_VERSION" ]; then
-          KSU_VER="$INPUT_KSU_VERSION"
-        else
-          COMMIT_COUNT=$(git -C "$GITHUB_WORKSPACE" rev-list --count HEAD 2>/dev/null || echo "")
-          if [ -n "$COMMIT_COUNT" ]; then
-            KSU_VER=$((30000 + COMMIT_COUNT))
-          fi
-        fi
-        if [ -n "$KSU_VER" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS KSU_VERSION_OVERRIDE=$KSU_VER"
-          echo "Injecting KSU_VERSION_OVERRIDE=$KSU_VER"
+          echo "Forcing KSU_VERSION=$INPUT_KSU_VERSION in Kbuild"
+          # Append a final ccflags override at end of Kbuild; last -D wins at compile.
+          printf '\nccflags-y += -DKSU_VERSION=%s\n' "$INPUT_KSU_VERSION" >> Kbuild
+          tail -5 Kbuild
         fi
         if [ "${{ github.event_name }}" = "pull_request" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_IS_PR_BUILD=1"
@@ -160,19 +156,15 @@ jobs:
         if [ -n "$EXPECTED_HASH" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_EXPECTED_HASH=$EXPECTED_HASH"
         fi
-        # Compute KSU_VERSION from the checkout commit count (same as manager getVersionCode)
-        # Kbuild's own git detection fails inside DDK container, so inject explicitly.
+        # CI: force KSU_VERSION by editing Kbuild directly.
+        # Reason: DDK container checkout is depth=1 (git rev-list unreliable) and
+        # make command-line vars are not forwarded to the sub-make -C.
+        # INPUT_KSU_VERSION is computed on the host with full git history.
         if [ -n "$INPUT_KSU_VERSION" ]; then
-          KSU_VER="$INPUT_KSU_VERSION"
-        else
-          COMMIT_COUNT=$(git -C "$GITHUB_WORKSPACE" rev-list --count HEAD 2>/dev/null || echo "")
-          if [ -n "$COMMIT_COUNT" ]; then
-            KSU_VER=$((30000 + COMMIT_COUNT))
-          fi
-        fi
-        if [ -n "$KSU_VER" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS KSU_VERSION_OVERRIDE=$KSU_VER"
-          echo "Injecting KSU_VERSION_OVERRIDE=$KSU_VER"
+          echo "Forcing KSU_VERSION=$INPUT_KSU_VERSION in Kbuild"
+          # Append a final ccflags override at end of Kbuild; last -D wins at compile.
+          printf '\nccflags-y += -DKSU_VERSION=%s\n' "$INPUT_KSU_VERSION" >> Kbuild
+          tail -5 Kbuild
         fi
         if [ "${{ github.event_name }}" = "pull_request" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_IS_PR_BUILD=1"
