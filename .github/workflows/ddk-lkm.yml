@@ -74,9 +74,9 @@ jobs:
         # INPUT_KSU_VERSION is computed on the host with full git history.
         if [ -n "$INPUT_KSU_VERSION" ]; then
           echo "Forcing KSU_VERSION=$INPUT_KSU_VERSION in Kbuild"
-          # Append a final ccflags override at end of Kbuild; last -D wins at compile.
-          printf '\nccflags-y += -DKSU_VERSION=%s\n' "$INPUT_KSU_VERSION" >> Kbuild
-          tail -5 Kbuild
+          # Replace the fallback -D in place (appending a 2nd -D triggers -Wmacro-redefined).
+          sed -i 's/^ccflags-y += -DKSU_VERSION=16$/ccflags-y += -DKSU_VERSION='"$INPUT_KSU_VERSION"'/' Kbuild
+          grep -n 'ccflags-y += -DKSU_VERSION' Kbuild
         fi
         if [ "${{ github.event_name }}" = "pull_request" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_IS_PR_BUILD=1"
@@ -162,9 +162,9 @@ jobs:
         # INPUT_KSU_VERSION is computed on the host with full git history.
         if [ -n "$INPUT_KSU_VERSION" ]; then
           echo "Forcing KSU_VERSION=$INPUT_KSU_VERSION in Kbuild"
-          # Append a final ccflags override at end of Kbuild; last -D wins at compile.
-          printf '\nccflags-y += -DKSU_VERSION=%s\n' "$INPUT_KSU_VERSION" >> Kbuild
-          tail -5 Kbuild
+          # Replace the fallback -D in place (appending a 2nd -D triggers -Wmacro-redefined).
+          sed -i 's/^ccflags-y += -DKSU_VERSION=16$/ccflags-y += -DKSU_VERSION='"$INPUT_KSU_VERSION"'/' Kbuild
+          grep -n 'ccflags-y += -DKSU_VERSION' Kbuild
         fi
         if [ "${{ github.event_name }}" = "pull_request" ]; then
           EXTRA_ARGS="$EXTRA_ARGS KSU_IS_PR_BUILD=1"
