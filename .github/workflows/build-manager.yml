@@ -56,10 +56,18 @@ jobs:
       - name: Compute KSU_VERSION
         id: ver
         run: |
-          COUNT=$(git rev-list --count HEAD)
+          # Align with official tiann/KernelSU CI: versionCode = 30000 + official
+          # main commit count, so this fork's builds match official ones exactly.
+          COUNT=$(curl -fsS -D - -o /dev/null \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            "https://api.github.com/repos/tiann/KernelSU/commits?sha=main&per_page=1" \
+            | tr -d '\r' | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p')
+          if [ -z "$COUNT" ]; then
+            COUNT=$(git rev-list --count HEAD)
+          fi
           KSU_VER=$((30000 + COUNT))
           echo "ksu_version=$KSU_VER" >> $GITHUB_OUTPUT
-          echo "KSU_VERSION=$KSU_VER (30000 + $COUNT commits)"
+          echo "KSU_VERSION=$KSU_VER (30000 + $COUNT, aligned with tiann/KernelSU main)"
 
       - name: Generate temporary keystore
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/ci'
@@ -87,11 +95,28 @@ jobs:
         id: extract
         env:
           STORE_PASS: ${{ steps.gen.outputs.keystore_password }}
+          PROD_KEYSTORE: ${{ secrets.KEYSTORE }}
+          PROD_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          PROD_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
+          # The kernel module embeds this cert hash/size (EXPECTED_HASH/SIZE), so
+          # extract from the fixed keystore when configured to keep ko and manager
+          # aligned across builds; otherwise the per-run temporary key.
+          if [ -n "$PROD_KEYSTORE" ]; then
+            echo "$PROD_KEYSTORE" | base64 -d > sign-key.jks
+            KEY_FILE=sign-key.jks
+            KEY_ALIAS="$PROD_KEY_ALIAS"
+            STORE_PASS="$PROD_KEYSTORE_PASSWORD"
+            echo "extracting cert from fixed KEYSTORE secret"
+          else
+            KEY_FILE=pr-key.jks
+            KEY_ALIAS=pr-key
+            echo "extracting cert from temporary key"
+          fi
           # Export DER certificate
           keytool -exportcert \
-            -alias pr-key \
-            -keystore pr-key.jks \
+            -alias "$KEY_ALIAS" \
+            -keystore "$KEY_FILE" \
             -storepass "$STORE_PASS" \
             -file pr-cert.der
 
@@ -170,7 +195,7 @@ jobs:
           fetch-depth: 0
 
       - name: Write key
-        if: ${{ ( github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' )) || github.ref_type == 'tag' }}
+        if: ${{ ( github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' )) || github.ref_type == 'tag' || github.ref == 'refs/heads/ci' }}
         run: |
           if [ ! -z "${{ secrets.KEYSTORE }}" ]; then
             {
@@ -189,6 +214,10 @@ jobs:
           PR_KEYSTORE_PASSWORD: ${{ needs.generate-key.outputs.keystore_password }}
           PR_KEY_PASSWORD: ${{ needs.generate-key.outputs.key_password }}
         run: |
+          if [ -f key.jks ]; then
+            echo "fixed KEYSTORE secret already written to gradle.properties - keep it"
+            exit 0
+          fi
           echo "$PR_KEYSTORE" | base64 -d > pr-key.jks
           {
             echo KEYSTORE_PASSWORD="$PR_KEYSTORE_PASSWORD"
@@ -303,7 +332,15 @@ jobs:
           PROD_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           PROD_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.ref }}" = "refs/heads/ci" ]; then
+          if [ -n "$PROD_KEYSTORE" ]; then
+            # Fixed signature: applies to every branch including ci, so manager
+            # updates can install over previous builds without uninstalling.
+            echo "$PROD_KEYSTORE" | base64 -d > key.jks
+            echo "SIGN_KEYSTORE_FILE=key.jks" >> $GITHUB_ENV
+            echo "SIGN_KEY_ALIAS=$PROD_KEY_ALIAS" >> $GITHUB_ENV
+            echo "SIGN_KEYSTORE_PASSWORD=$PROD_KEYSTORE_PASSWORD" >> $GITHUB_ENV
+            echo "SIGN_KEY_PASSWORD=$PROD_KEY_PASSWORD" >> $GITHUB_ENV
+          elif [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.ref }}" = "refs/heads/ci" ]; then
             echo "$PR_KEYSTORE" | base64 -d > pr-key.jks
             echo "SIGN_KEYSTORE_FILE=pr-key.jks" >> $GITHUB_ENV
             echo "SIGN_KEY_ALIAS=pr-key" >> $GITHUB_ENV
