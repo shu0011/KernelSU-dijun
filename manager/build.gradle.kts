@@ -26,6 +26,9 @@ fun getGitDescribe(): String {
 }
 
 fun getVersionCode(): Int {
+    // CI injects the official upstream count (30000 + tiann/KernelSU main commits)
+    // so the manager versionCode matches official CI builds exactly.
+    (project.findProperty("ksuVersionCode") as String?)?.toIntOrNull()?.let { return it }
     val commitCount = getGitCommitCount()
     return 30000 + commitCount
 }
