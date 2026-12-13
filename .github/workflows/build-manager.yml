@@ -236,11 +236,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build with Gradle
+        env:
+          KSU_VERSION_CODE: ${{ needs.generate-key.outputs.ksu_version }}
         run: |
+          VER_ARG=""
+          if [ -n "$KSU_VERSION_CODE" ]; then
+            VER_ARG="-PksuVersionCode=$KSU_VERSION_CODE"
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./gradlew clean assembleRelease -PIS_PR_BUILD=true
+            ./gradlew clean assembleRelease -PIS_PR_BUILD=true $VER_ARG
           else
-            ./gradlew clean assembleRelease
+            ./gradlew clean assembleRelease $VER_ARG
           fi
 
       - name: Upload build artifact
